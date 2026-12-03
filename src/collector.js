@@ -386,4 +386,4 @@ async function refrescar(id) {
   return again.recordset[0];
 }
 
-module.exports = { startCollector, refrescar, collectOne };
+module.exports = { startCollector, refrescar, collectOne, openTarget, isLocalApp };

@@ -14,6 +14,7 @@ const state = {
   toast: '',
   pop: null,
   editUser: null,
+  editInst: null,
   doc: null
 };
 
@@ -170,6 +171,7 @@ async function abrir(view, arg = '', escribirHash = true) {
   state.arg = arg || '';
   state.error = '';
   state.pop = null;
+  if (view !== 'instancias') state.editInst = null;
   state.data = null;
   const hash = arg ? `${view}:${encodeURIComponent(arg)}` : view;
   if (escribirHash && decodeURIComponent(location.hash.slice(1)) !== `${view}:${arg}` && location.hash.slice(1) !== hash) {
@@ -500,7 +502,8 @@ function viewInstancias() {
       <td>${esc(fmt(item.ultimoChequeo))}</td>
       <td>${esc(item.host)}:${esc(item.puerto)}</td>
       <td class="actions">
-        ${admin() ? `<button class="btn ghost small" data-action="monitoreo" data-id="${item.id}" data-activo="${item.monitoreoActivo ? '0' : '1'}">${item.monitoreoActivo ? 'Pausar' : 'Reanudar'}</button>
+        ${admin() ? `<button class="btn ghost small" data-action="editar-instancia" data-id="${item.id}">Editar</button>
+        <button class="btn ghost small" data-action="monitoreo" data-id="${item.id}" data-activo="${item.monitoreoActivo ? '0' : '1'}">${item.monitoreoActivo ? 'Pausar' : 'Reanudar'}</button>
         <button class="btn danger small" data-action="baja-instancia" data-id="${item.id}">Quitar</button>` : ''}
       </td>
     </tr>`).join('');
@@ -512,33 +515,41 @@ function viewInstancias() {
         <tbody>${filas}</tbody>
       </table></div>
     </section>
-    ${admin() ? `<section class="panel"><h2>Enrolar una instancia</h2>${formInstancia()}</section>` : ''}`;
+    ${admin() ? `<section class="panel"><h2>${state.editInst ? `Editar ${esc(state.editInst.alias)}` : 'Enrolar una instancia'}</h2>${formInstancia(state.editInst)}${state.editInst ? '<button class="btn ghost" type="button" data-action="cancelar-edicion">Cancelar</button>' : ''}</section>` : ''}`;
 }
 
-function formInstancia() {
-  return `<form data-form="enroll">
+function opcion(valor, actual, etiqueta) {
+  const selected = String(actual) === String(valor) ? ' selected' : '';
+  return `<option value="${esc(valor)}"${selected}>${esc(etiqueta || valor)}</option>`;
+}
+
+function formInstancia(inst) {
+  const edit = !!inst;
+  const tags = edit ? (inst.etiquetas || []).map((tag) => tag.nombre).join(', ') : '';
+  return `<form data-form="${edit ? 'editar-instancia' : 'enroll'}">
+    ${edit ? `<input type="hidden" name="id" value="${esc(inst.id)}">` : ''}
     <div class="row-2">
-      <label>Alias<input name="alias" required placeholder="Agencia_Viajes_QA"></label>
-      <label>Nombre de instancia<input name="nombreInstancia" value="MSSQLSERVER"></label>
-      <label>Servidor<input name="host" required placeholder="localhost"></label>
-      <label>Puerto<input name="puerto" type="number" value="1433" required></label>
-      <label>Host lógico<input name="hostLogico" placeholder="SRV-TEC-DB03"></label>
-      <label>Dirección IP<input name="direccionIp" placeholder="192.168.1.70"></label>
-      <label>Plataforma<select name="plataforma"><option>on-premise</option><option>nube</option><option>contenedor</option></select></label>
-      <label>Modo de acceso<select name="modoAcceso"><option>directo</option><option>vpn</option><option>gateway</option></select></label>
-      <label>Autenticación<select name="tipoAutenticacion"><option value="sql">SQL Server</option><option value="windows">Windows</option></select></label>
-      <label>Motor<input name="motor" value="SQL Server 2025"></label>
-      <label>Usuario SQL<input name="usuario" placeholder="aura_app"></label>
-      <label>Contraseña<input name="contrasena" type="password"></label>
-      <label>Sistema operativo<input name="sistemaOperativo" placeholder="Windows Server 2025"></label>
-      <label>Credencial del SO<input name="credencialSo" placeholder="Opcional"></label>
+      <label>Alias<input name="alias" required placeholder="Agencia_Viajes_QA" value="${edit ? esc(inst.alias) : ''}"></label>
+      <label>Nombre de instancia<input name="nombreInstancia" value="${esc(edit ? inst.nombreInstancia : 'MSSQLSERVER')}"></label>
+      <label>Servidor<input name="host" required placeholder="localhost" value="${edit ? esc(inst.host) : ''}"></label>
+      <label>Puerto<input name="puerto" type="number" value="${esc(edit ? inst.puerto : 1433)}" required></label>
+      <label>Host lógico<input name="hostLogico" placeholder="SRV-TEC-DB03" value="${edit ? esc(inst.hostLogico || '') : ''}"></label>
+      <label>Dirección IP<input name="direccionIp" placeholder="192.168.1.70" value="${edit ? esc(inst.direccionIp || '') : ''}"></label>
+      <label>Plataforma<select name="plataforma">${['on-premise', 'nube', 'contenedor'].map((item) => opcion(item, edit ? inst.plataforma : 'on-premise')).join('')}</select></label>
+      <label>Modo de acceso<select name="modoAcceso">${['directo', 'vpn', 'gateway'].map((item) => opcion(item, edit ? inst.modoAcceso : 'directo')).join('')}</select></label>
+      <label>Autenticación<select name="tipoAutenticacion">${opcion('sql', edit ? inst.tipoAutenticacion : 'sql', 'SQL Server')}${opcion('windows', edit ? inst.tipoAutenticacion : 'sql', 'Windows')}</select></label>
+      <label>Motor<input name="motor" value="${esc(edit ? (inst.motor || 'SQL Server') : 'SQL Server 2025')}"></label>
+      <label>Usuario SQL<input name="usuario" placeholder="aura_app" value="${edit ? esc(inst.usuarioSql || '') : ''}"></label>
+      <label>Contraseña<input name="contrasena" type="password" placeholder="${edit ? 'Vacía para conservar la actual' : ''}"></label>
+      <label>Sistema operativo<input name="sistemaOperativo" placeholder="Windows Server 2025" value="${edit ? esc(inst.sistemaOperativo || '') : ''}"></label>
+      <label>Credencial del SO<input name="credencialSo" placeholder="Opcional" value="${edit ? esc(inst.credencialSo || '') : ''}"></label>
     </div>
-    <label>Etiquetas (separadas por coma)<input name="etiquetas" placeholder="Producción, Crítico"></label>
+    <label>Etiquetas (separadas por coma)<input name="etiquetas" placeholder="Producción, Crítico" value="${esc(tags)}"></label>
     <div class="checks">
-      <label><input type="checkbox" name="cifrado" checked> Cifrado de conexión</label>
-      <label><input type="checkbox" name="confiarCertificado" checked> Confiar en el certificado</label>
+      <label><input type="checkbox" name="cifrado" ${!edit || inst.cifrado ? 'checked' : ''}> Cifrado de conexión</label>
+      <label><input type="checkbox" name="confiarCertificado" ${!edit || inst.confiarCertificado ? 'checked' : ''}> Confiar en el certificado</label>
     </div>
-    <button class="btn" type="submit">Enrolar</button>
+    <button class="btn" type="submit">${edit ? 'Guardar cambios' : 'Enrolar'}</button>
   </form>`;
 }
 
@@ -662,12 +673,19 @@ function viewRespaldos() {
       <td>${esc(row.BaseDatos)}</td><td>${esc(row.Tipo)}</td><td>${esc(row.Destino)}</td>
       <td>${esc(row.Estado)}</td><td>${esc(row.Solicitante || '—')}</td><td>${esc(fmt(row.FechaSolicitud))}</td>
       <td>${esc(row.Ruta || row.Error || '')}</td>
-      <td>${admin() && row.Estado === 'completado' && row.Tipo !== 'log' ? `<button class="btn small" data-action="restaurar" data-id="${row.Id}">Restaurar</button>` : ''}</td>
+      <td>${admin() && row.Estado === 'completado' ? `<button class="btn small" data-action="restaurar" data-id="${row.Id}">Restaurar</button>` : ''}</td>
     </tr>`).join('');
   const head = '<tr><th>Base</th><th>Tipo</th><th>Destino</th><th>Estado</th><th>Solicitó</th><th>Fecha</th><th>Detalle</th><th></th></tr>';
   const activas = rows.filter((row) => row.Estado === 'activo');
-  const conteo = rows.reduce((map, row) => { map[row.Estado] = (map[row.Estado] || 0) + 1; return map; }, {});
-  const bases = (state.instancias.find((item) => item.id === state.instanciaId) ? '' : '');
+  const completados = rows.filter((row) => row.Estado === 'completado').length;
+  const tasa = rows.length ? Math.round((completados / rows.length) * 1000) / 10 : 0;
+  const porTipo = rows.reduce((map, row) => {
+    const tipo = row.Tipo || 'otro';
+    map[tipo] = (map[tipo] || 0) + 1;
+    return map;
+  }, {});
+  const ultimoOk = rows.find((row) => row.Estado === 'completado');
+  const ultimoErr = rows.find((row) => row.Estado === 'error');
   return `<div class="page-title">Backup & Recovery</div>
     ${admin() ? `<section class="panel"><h2>Nuevo respaldo</h2>
       <form data-form="backup">
@@ -678,7 +696,7 @@ function viewRespaldos() {
           <label>Ruta remota<input name="ruta" placeholder="\\\\servidor\\backups"></label>
         </div>
         <div class="checks">
-          <label><input type="checkbox" name="compresion" checked> Compresión</label>
+          <label><input type="checkbox" name="compresion"> Compresión</label>
           <label><input type="checkbox" name="truncarLog"> Truncar log</label>
           <label><input type="checkbox" name="soloCopia"> Solo copia</label>
           <label><input type="checkbox" name="cifrado"> Cifrado</label>
@@ -686,11 +704,19 @@ function viewRespaldos() {
         <button class="btn" type="submit">Ejecutar respaldo</button>
       </form>
     </section>` : ''}
+    ${admin() ? `<label class="checks"><input type="checkbox" data-en-linea checked> Dejar en línea. Si lo quitas, la base queda en RESTORING para aplicar un log después.</label>` : ''}
     <section class="panel"><h2>Activas</h2><div class="table-wrap"><table class="data"><thead>${head}</thead><tbody>${tabla(activas) || '<tr><td colspan="8">No hay operaciones en curso.</td></tr>'}</tbody></table></div></section>
     <section class="panel"><h2>Historial</h2><div class="table-wrap"><table class="data"><thead>${head}</thead><tbody>${tabla(rows) || '<tr><td colspan="8">Sin respaldos.</td></tr>'}</tbody></table></div>
       ${admin() ? `<form data-form="limpiar" style="margin-top:12px"><label>Limpiar completados con más de <input name="dias" type="number" value="15" min="1" style="width:80px"> días</label><button class="btn ghost" type="submit">Limpiar</button></form>` : ''}
     </section>
-    <section class="panel"><h2>Insight</h2><p>Registrados: ${esc(rows.length)}. ${Object.entries(conteo).map(([k, v]) => `${esc(k)}: ${esc(v)}`).join(' · ') || 'Sin movimientos.'}</p><p class="small muted">${bases}</p></section>`;
+    <section class="panel"><h2>Insight</h2>
+      <div class="cards">
+        <article class="cap-card"><h3>Tasa de éxito</h3><p class="big">${esc(tasa)}%</p><p class="small">${esc(completados)} de ${esc(rows.length)} completados</p></article>
+        <article class="cap-card"><h3>Por tipo</h3><p class="small">Completo: ${esc(porTipo.completo || 0)}</p><p class="small">Diferencial: ${esc(porTipo.diferencial || 0)}</p><p class="small">Log: ${esc(porTipo.log || 0)}</p></article>
+        <article class="cap-card"><h3>Último completado</h3>${ultimoOk ? `<p>${esc(ultimoOk.BaseDatos)} · ${esc(ultimoOk.Tipo)}</p><p class="small">${esc(fmt(ultimoOk.FechaFin || ultimoOk.FechaSolicitud))}</p><p class="small muted">${esc(ultimoOk.Ruta || '')}</p>` : '<p class="muted">Todavía no hay un respaldo completado.</p>'}</article>
+        <article class="cap-card"><h3>Último error</h3>${ultimoErr ? `<p>${esc(ultimoErr.BaseDatos)} · ${esc(ultimoErr.Tipo)}</p><p class="small">${esc(fmt(ultimoErr.FechaFin || ultimoErr.FechaSolicitud))}</p><p class="small">${esc(ultimoErr.Error || 'Sin mensaje')}</p>` : '<p class="muted">Sin errores registrados.</p>'}</article>
+      </div>
+    </section>`;
 }
 
 function viewAlertas() {
@@ -735,6 +761,29 @@ function viewDesempeno() {
     </table></div></section>`;
 }
 
+function donaRoles(admins, usuarios) {
+  const total = admins + usuarios;
+  const circunferencia = 2 * Math.PI * 42;
+  const tramoAdmin = total ? (circunferencia * admins) / total : 0;
+  const tramoUsuario = total ? circunferencia - tramoAdmin : 0;
+  const arco = (color, largo, offset) => largo > 0
+    ? `<circle cx="60" cy="60" r="42" fill="none" stroke="${color}" stroke-width="16" stroke-dasharray="${largo} ${circunferencia}" stroke-dashoffset="${offset}" transform="rotate(-90 60 60)"></circle>`
+    : '';
+  return `<section class="panel"><h2>Distribución de roles</h2><div class="dona-wrap">
+    <svg class="dona" viewBox="0 0 120 120" role="img" aria-label="Distribución de roles">
+      ${total ? '' : '<circle cx="60" cy="60" r="42" fill="none" stroke="#d9d9d9" stroke-width="16"></circle>'}
+      ${arco('#7EB6FF', tramoUsuario, -tramoAdmin)}
+      ${arco('#498471', tramoAdmin, 0)}
+      <text x="60" y="56" text-anchor="middle">${total}</text>
+      <text x="60" y="74" text-anchor="middle" class="dona-sub">cuentas</text>
+    </svg>
+    <div class="dona-leyenda">
+      <span><i class="swatch" style="background:#498471"></i> Administrador ${esc(admins)}</span>
+      <span><i class="swatch" style="background:#7EB6FF"></i> Usuario ${esc(usuarios)}</span>
+    </div>
+  </div></section>`;
+}
+
 function viewSecurity() {
   if (!admin()) {
     const filas = ((state.bitacora && state.bitacora.bitacora) || []).map((row) => `
@@ -764,7 +813,9 @@ function viewSecurity() {
   `).join('');
   const bitas = ((state.bitacora && state.bitacora.bitacora) || []).map((row) => `
     <tr><td>${esc(fmt(row.Fecha))}</td><td>${esc(row.Nombre || '—')}</td><td>${esc(row.Accion)}</td><td>${esc(row.Detalle || '')}</td></tr>`).join('');
+  const usuariosRol = users.length - admins;
   return `<div class="page-title">Security</div>
+    ${donaRoles(admins, usuariosRol)}
     <div class="cards">
       <article class="cap-card"><h3>Credenciales</h3><p style="font-size:32px;margin:0">${esc(users.length)}</p><p class="small">Activas: ${esc(activos)}</p></article>
       <article class="cap-card"><h3>Administradores</h3><p style="font-size:32px;margin:0">${esc(admins)}</p></article>
@@ -928,6 +979,12 @@ document.addEventListener('click', async (event) => {
       state.user = null;
       state.screen = 'login';
       render();
+    } else if (name === 'editar-instancia') {
+      state.editInst = state.instancias.find((item) => item.id === Number(action.dataset.id)) || null;
+      render();
+    } else if (name === 'cancelar-edicion') {
+      state.editInst = null;
+      render();
     } else if (name === 'monitoreo') {
       await api(`/api/instancias/${action.dataset.id}/monitoreo`, { method: 'POST', body: { activo: action.dataset.activo === '1' } });
       applyPanel(await api('/api/panel'));
@@ -955,9 +1012,14 @@ document.addEventListener('click', async (event) => {
       applyPanel(await api('/api/panel'));
       render();
     } else if (name === 'restaurar') {
-      if (!confirm('¿Restaurar esta base con el archivo seleccionado?')) return;
-      const result = await api(`/api/respaldos/${action.dataset.id}/restaurar`, { method: 'POST', body: {} });
-      aviso(`Restauración completada: ${result.base}`);
+      const caja = document.querySelector('[data-en-linea]');
+      const enLinea = caja ? caja.checked : true;
+      const avisoRestore = enLinea
+        ? '¿Restaurar esta base y dejarla en línea?'
+        : '¿Restaurar sin dejar la base en línea? Quedará en RESTORING para aplicar un log después.';
+      if (!confirm(avisoRestore)) return;
+      const result = await api(`/api/respaldos/${action.dataset.id}/restaurar`, { method: 'POST', body: { enLinea } });
+      aviso(result.enLinea === false ? `${result.base} quedó lista para aplicar un log.` : `Restauración completada: ${result.base}`);
       await abrir('respaldos', '', false);
     } else if (name === 'editar-usuario') {
       state.editUser = state.data.usuarios.find((user) => user.Id === Number(action.dataset.id));
@@ -1000,16 +1062,34 @@ document.addEventListener('submit', async (event) => {
       state.aviso = result.aviso;
       state.error = '';
       render();
-    } else if (kind === 'enroll') {
+    } else if (kind === 'enroll' || kind === 'editar-instancia') {
       data.puerto = Number(data.puerto);
       data.etiquetas = String(data.etiquetas || '').split(',').map((nombre) => ({ nombre: nombre.trim() })).filter((tag) => tag.nombre);
-      await api('/api/instancias', { method: 'POST', body: data });
-      applyPanel(await api('/api/panel'));
-      aviso('Instancia enrolada. El latido empezará enseguida.');
+      if (!data.contrasena) delete data.contrasena;
+      if (kind === 'editar-instancia') {
+        await api(`/api/instancias/${data.id}`, { method: 'PUT', body: data });
+        state.editInst = null;
+        applyPanel(await api('/api/panel'));
+        aviso('Instancia actualizada.');
+      } else {
+        await api('/api/instancias', { method: 'POST', body: data });
+        applyPanel(await api('/api/panel'));
+        aviso('Instancia enrolada. El latido empezará enseguida.');
+      }
     } else if (kind === 'backup') {
-      await api(`/api/instancias/${state.instanciaId}/respaldos`, { method: 'POST', body: data });
-      aviso('Respaldo completado.');
+      let fallo = '';
+      try {
+        await api(`/api/instancias/${state.instanciaId}/respaldos`, { method: 'POST', body: data });
+      } catch (error) {
+        fallo = error.message;
+      }
       await abrir('respaldos', '', false);
+      if (fallo) {
+        state.error = fallo;
+        render();
+      } else {
+        aviso('Respaldo completado.');
+      }
     } else if (kind === 'limpiar') {
       const result = await api(`/api/instancias/${state.instanciaId}/respaldos/limpiar`, { method: 'POST', body: { dias: Number(data.dias) } });
       aviso(`Limpieza: ${result.eliminados.length} respaldos.`);

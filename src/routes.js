@@ -164,6 +164,10 @@ async function resumenInstancia(inst) {
     plataforma: inst.Plataforma,
     modoAcceso: inst.ModoAcceso,
     tipoAutenticacion: inst.TipoAutenticacion,
+    usuarioSql: inst.UsuarioSql,
+    cifrado: !!inst.Cifrado,
+    confiarCertificado: !!inst.ConfiarCertificado,
+    credencialSo: inst.CredencialSo,
     sistemaOperativo: inst.SistemaOperativo,
     sistemaDetectado: inst.SistemaOperativoDetectado,
     motor: inst.Motor,
@@ -560,16 +564,16 @@ function mount(app) {
     if (inst.UltimoError && !esLocal(inst)) {
       return res.json({ bases: [], aviso: inst.UltimoError, archivos: [] });
     }
-    const bases = await ops.listarBases(inst.Id);
+    const bases = await ops.listarBases(inst);
     const nombre = req.query.detalle ? String(req.query.detalle) : '';
-    const archivos = nombre ? await ops.detalleBase(nombre) : [];
+    const archivos = nombre ? await ops.detalleBase(inst, nombre) : [];
     res.json({ bases, archivos, detalle: nombre });
   }));
 
   app.post('/api/instancias/:id/bases/:nombre/copiar', requireAdmin, wrap(async (req, res) => {
     const inst = await exigirInstancia(req, req.params.id);
     asegurarViva(inst);
-    const result = await ops.copiarBase(inst.Id, req.params.nombre);
+    const result = await ops.copiarBase(inst, req.params.nombre);
     await bitacora(req.user.Id, 'copiar_base', `${req.params.nombre} → ${result.base}`);
     res.json(result);
   }));
@@ -577,7 +581,7 @@ function mount(app) {
   app.post('/api/instancias/:id/bases/:nombre/snapshot', requireAdmin, wrap(async (req, res) => {
     const inst = await exigirInstancia(req, req.params.id);
     asegurarViva(inst);
-    const result = await ops.snapshotBase(inst.Id, req.params.nombre);
+    const result = await ops.snapshotBase(inst, req.params.nombre);
     await bitacora(req.user.Id, 'snapshot', `${req.params.nombre} → ${result.base}`);
     res.json(result);
   }));
@@ -586,7 +590,7 @@ function mount(app) {
     const inst = await exigirInstancia(req, req.params.id);
     asegurarViva(inst);
     if (req.body.confirmar !== true) throw httpError(400, 'Confirma el movimiento para continuar.');
-    const result = await ops.moverBase(req.params.nombre, req.body.directorio);
+    const result = await ops.moverBase(inst, req.params.nombre, req.body.directorio);
     await bitacora(req.user.Id, 'mover_archivos', `${req.params.nombre} → ${req.body.directorio}`);
     res.json(result);
   }));
@@ -672,7 +676,7 @@ function mount(app) {
   app.post('/api/instancias/:id/consultas/analizar', wrap(async (req, res) => {
     const inst = await exigirInstancia(req, req.params.id);
     asegurarViva(inst);
-    const total = await ops.analizarConsultas(inst.Id);
+    const total = await ops.analizarConsultas(inst);
     await bitacora(req.user.Id, 'analizar_consultas', `${inst.Alias}: ${total} hallazgos`);
     res.json({ total });
   }));
@@ -692,7 +696,7 @@ function mount(app) {
   app.post('/api/instancias/:id/respaldos', requireAdmin, wrap(async (req, res) => {
     const inst = await exigirInstancia(req, req.params.id);
     asegurarViva(inst);
-    const result = await ops.crearRespaldo(inst.Id, req.user.Id, req.body);
+    const result = await ops.crearRespaldo(inst, req.user.Id, req.body);
     await bitacora(req.user.Id, 'respaldo', `${req.body.baseDatos} ${req.body.tipo} → ${result.ruta}`);
     await query(`
       INSERT INTO dbo.Trazas (InstanciaId, Evento, Objeto, BaseDatos, LoginName, Detalle, Fecha)
@@ -708,14 +712,21 @@ function mount(app) {
   }));
 
   app.post('/api/respaldos/:id/restaurar', requireAdmin, wrap(async (req, res) => {
-    const result = await ops.restaurar(Number(req.params.id));
-    await bitacora(req.user.Id, 'restaurar', `${result.base} desde ${result.ruta}`);
+    const found = await query('SELECT InstanciaId FROM dbo.Respaldos WHERE Id = @id', {
+      id: { type: sql.Int, value: Number(req.params.id) }
+    });
+    if (!found.recordset[0]) throw httpError(404, 'El respaldo no existe.');
+    const inst = await exigirInstancia(req, found.recordset[0].InstanciaId);
+    asegurarViva(inst);
+    const enLinea = req.body.enLinea !== false;
+    const result = await ops.restaurar(inst, Number(req.params.id), { enLinea });
+    await bitacora(req.user.Id, 'restaurar', `${result.base} desde ${result.ruta}${enLinea ? '' : ' (NORECOVERY)'}`);
     res.json(result);
   }));
 
   app.post('/api/instancias/:id/respaldos/limpiar', requireAdmin, wrap(async (req, res) => {
     const inst = await exigirInstancia(req, req.params.id);
-    const eliminados = await ops.limpiarRespaldos(inst.Id, Number(req.body.dias || 15));
+    const eliminados = await ops.limpiarRespaldos(inst, Number(req.body.dias || 15));
     await bitacora(req.user.Id, 'limpiar_respaldos', `${eliminados.length} archivos`);
     res.json({ eliminados });
   }));
@@ -745,7 +756,7 @@ function mount(app) {
     `, { id: { type: sql.Int, value: inst.Id } });
     let motor = [];
     if (!inst.UltimoError || esLocal(inst)) {
-      try { motor = await ops.trazasVivas(); } catch (_) { motor = []; }
+      try { motor = await ops.trazasVivas(inst); } catch (_) { motor = []; }
     }
     res.json({
       trazas: ajustar([
@@ -760,7 +771,7 @@ function mount(app) {
     const serie = await serieDe(inst.Id);
     let pesadas = [];
     if (!inst.UltimoError || esLocal(inst)) {
-      try { pesadas = await ops.consultasPesadas(); } catch (_) { pesadas = []; }
+      try { pesadas = await ops.consultasPesadas(inst); } catch (_) { pesadas = []; }
     }
     res.json({ serie, pesadas });
   }));
